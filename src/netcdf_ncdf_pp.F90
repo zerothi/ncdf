@@ -61,6 +61,9 @@ module netcdf_ncdf
 
   ! Globalize the variables needed for generating the requested features
   use netcdf
+#ifdef NCDF_PARALLEL
+  use mpi, only : MPI_COMM_SELF, MPI_COMM_NULL
+#endif
 
   implicit none
 
@@ -76,12 +79,14 @@ module netcdf_ncdf
   ! The IONode setting
 #ifdef NCDF_PARALLEL
   logical, save :: IONode = .false.
+  integer, private, parameter :: COMM_SELF = MPI_COMM_SELF
+  private :: MPI_COMM_SELF, MPI_COMM_NULL
 #else
   logical, save :: IONode = .true.
+  integer, private, parameter :: COMM_SELF = -1
 #endif
 
   private :: IONode
-  private, parameter :: NO_COMM = -88
 
   ! Local routines
   private :: ncdf_def_var_generic
@@ -110,7 +115,7 @@ module netcdf_ncdf
      ! the group of the netCDF-file (i.e. a file within a file)
      character(len=NF90_MAX_NAME) :: grp = " "
      ! The communicator describing the parallel activity
-     integer            :: comm = - 1
+     integer            :: comm = COMM_SELF
      ! Default compression level
      integer            :: comp_lvl = 0
   end type hNCDF
@@ -200,14 +205,11 @@ contains
     this%mode     = 0
     this%name     = " "
     this%grp      = " "
-    this%comm     = -1
+    this%comm     = COMM_SELF
     this%comp_lvl = 0
   end subroutine h_reset
 
   subroutine ncdf_init(this,name,mode,parallel,comm,overwrite,compress_lvl)
-#ifdef NCDF_PARALLEL
-    use mpi
-#endif
     type(hNCDF),       intent(inout)  :: this
     character(len=*), optional, intent(in) :: name
     integer, optional, intent(in)     :: mode
@@ -217,18 +219,22 @@ contains
     integer, optional, intent(in)     :: compress_lvl
     integer :: format
     logical :: exist
-#ifdef NCDF_PARALLEL
-    integer :: MPIerror
-#endif
 
     call h_reset(this)
+#ifdef NCDF_PARALLEL
+    if ( present(comm) ) then
+      if ( comm == MPI_COMM_NULL ) then
+        call ncdf_die("You cannot supply MPI_COMM_NULL as a communicator. Please correct.")
+      end if
+    end if
+#endif
     if ( present(name) ) this%name = name
     if ( present(compress_lvl) ) this%comp_lvl = compress_lvl
 
     exist = .false.
     if ( present(mode) ) exist = .true.
     if ( present(comm) ) then
-      if ( comm /= NO_COMM ) exist = .true.
+      if ( comm /= COMM_SELF ) exist = .true.
     end if
     if ( present(parallel) ) then
       if ( parallel ) exist = .false.
@@ -252,7 +258,7 @@ contains
       if ( parallel ) exist = .true.
     end if
     if ( present(comm) ) then
-      if ( comm /= NO_COMM ) exist = .false.
+      if ( comm /= COMM_SELF ) exist = .false.
     end if
     if ( exist ) then
       this%parallel = parallel
@@ -266,13 +272,8 @@ contains
 
 
     if ( present(comm) ) then
-      if ( comm < 0 ) then
-        ! If the communicator is negative we
-        ! must assume that it is not parallel
-        this%comm = comm
-#ifdef NCDF_PARALLEL
-      else
-        ! If the communicator is present, 
+      if ( comm /= COMM_SELF ) then
+        ! If the communicator is present,
         ! so must the parallel execution...
         this%parallel = .true.
         this%comm = comm
@@ -283,7 +284,6 @@ contains
                 "NO parallel access. Please correct.")
           end if
         end if
-#endif
       end if
     end if
 
@@ -336,7 +336,7 @@ contains
           "Please delete the file (or request overwriting).")
     end if
 
-    if ( this%parallel .and. this%comm /= NO_COMM ) then
+    if ( this%parallel .and. this%comm /= COMM_SELF ) then
 #ifdef NCDF_PARALLEL
       call ncdf_err(nf90_create(filename, this%mode , this%f_id, &
           comm = this%comm, info=MPI_INFO_NULL), &
@@ -397,7 +397,7 @@ contains
       this%mode = IOR(this%mode,NF90_NOWRITE)
     end if
 
-    if ( this%parallel .and. this%comm /= NO_COMM ) then
+    if ( this%parallel .and. this%comm /= COMM_SELF ) then
 #ifdef NCDF_PARALLEL
       call ncdf_err(nf90_open(filename, this%mode , this%f_id, &
           comm = this%comm, info=MPI_INFO_NULL), &
@@ -1158,7 +1158,7 @@ contains
     lshuffle = .true.
     if ( present(shuffle) ) lshuffle = shuffle
     ! Compression for parallel access is not allowed
-    if ( this%comm > 0 ) loc_compress_lvl = 0
+    if ( this%comm /= COMM_SELF ) loc_compress_lvl = 0
     if ( loc_compress_lvl > 0 ) then
       iret = nf90_def_var(this%id, name, type, ldims, id, &
           shuffle=lshuffle,deflate_level=loc_compress_lvl)
@@ -1172,7 +1172,7 @@ contains
     call ncdf_err(iret,"Defining variable: "/ /trim(name)/ /" in file: "/ /this)
 
 #ifdef NCDF_4
-    if ( present(chunks) .and. .not. parallel_io(this) ) then
+    if ( present(chunks) .and. .not. ncdf_is_parallel_io(this) ) then
       if ( chunks(1) > 0 ) then
         ! Set the chunking
         ldims = 1
@@ -1993,7 +1993,7 @@ contains
     Node = 0
     Nodes = 1
 #ifdef NCDF_PARALLEL
-    if ( this%comm /= NO_COMM ) then
+    if ( this%comm /= COMM_SELF ) then
       call MPI_Comm_rank(this%comm,Node,MPIerror)
       call MPI_Comm_size(this%comm,Nodes,MPIerror)
     end if
