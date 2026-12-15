@@ -81,6 +81,7 @@ module netcdf_ncdf
 #endif
 
   private :: IONode
+  private, parameter :: NO_COMM = -88
 
   ! Local routines
   private :: ncdf_def_var_generic
@@ -227,7 +228,7 @@ contains
     exist = .false.
     if ( present(mode) ) exist = .true.
     if ( present(comm) ) then
-      if ( comm >= 0 ) exist = .true.
+      if ( comm /= NO_COMM ) exist = .true.
     end if
     if ( present(parallel) ) then
       if ( parallel ) exist = .false.
@@ -251,7 +252,7 @@ contains
       if ( parallel ) exist = .true.
     end if
     if ( present(comm) ) then
-      if ( comm >= 0 ) exist = .false.
+      if ( comm /= NO_COMM ) exist = .false.
     end if
     if ( exist ) then
       this%parallel = parallel
@@ -335,7 +336,7 @@ contains
           "Please delete the file (or request overwriting).")
     end if
 
-    if ( this%parallel .and. this%comm >= 0 ) then
+    if ( this%parallel .and. this%comm /= NO_COMM ) then
 #ifdef NCDF_PARALLEL
       call ncdf_err(nf90_create(filename, this%mode , this%f_id, &
           comm = this%comm, info=MPI_INFO_NULL), &
@@ -396,7 +397,7 @@ contains
       this%mode = IOR(this%mode,NF90_NOWRITE)
     end if
 
-    if ( this%parallel .and. this%comm >= 0 ) then
+    if ( this%parallel .and. this%comm /= NO_COMM ) then
 #ifdef NCDF_PARALLEL
       call ncdf_err(nf90_open(filename, this%mode , this%f_id, &
           comm = this%comm, info=MPI_INFO_NULL), &
@@ -1992,7 +1993,7 @@ contains
     Node = 0
     Nodes = 1
 #ifdef NCDF_PARALLEL
-    if ( this%comm >= 0 ) then
+    if ( this%comm /= NO_COMM ) then
       call MPI_Comm_rank(this%comm,Node,MPIerror)
       call MPI_Comm_size(this%comm,Nodes,MPIerror)
     end if
@@ -2036,7 +2037,7 @@ contains
         write(*,"(a20,i7)") "Number of dimensions:  ",ndims
         write(*,"(a20,i7)") "Number of variables:   ",nvars
         write(*,"(a20,i7)") "Number of attributes:  ",ngatts
-        if ( ngrps >= 0 ) then
+        if ( ngrps > 0 ) then
           write(*,"(a20,i7)") "Number of groups:      ",ngrps
         end if
       end if
